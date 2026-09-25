@@ -1,0 +1,25 @@
+#!/bin/bash
+set -e
+export CYCLOPS_APPDIR="$(cd -- "$(dirname -- "$0")" && pwd)"
+cd "$CYCLOPS_APPDIR"
+# Save only library-related settings, never the complete user environment.
+if [ -z "${CYCLOPS_HOST_ENV:-}" ]; then
+    export CYCLOPS_HOST_ENV="$(./usr/bin/python3.12 -c 'import json,os; print(json.dumps({k:os.environ.get(k) for k in ("LD_LIBRARY_PATH","PYTHONHOME","PYTHONPATH","GI_TYPELIB_PATH","GSETTINGS_SCHEMA_DIR","GDK_PIXBUF_MODULE_FILE","GDK_PIXBUF_MODULEDIR","GIO_MODULE_DIR","GTK_PATH","XDG_DATA_DIRS")}))')"
+fi
+export LD_LIBRARY_PATH="$CYCLOPS_APPDIR/usr/lib/x86_64-linux-gnu"
+export PYTHONHOME="$CYCLOPS_APPDIR/usr"
+export PYTHONPATH="$CYCLOPS_APPDIR/usr/lib/python3/dist-packages"
+export GI_TYPELIB_PATH="$CYCLOPS_APPDIR/usr/lib/x86_64-linux-gnu/girepository-1.0"
+export GSETTINGS_SCHEMA_DIR="$CYCLOPS_APPDIR/usr/share/glib-2.0/schemas"
+export GIO_MODULE_DIR="$CYCLOPS_APPDIR/usr/lib/x86_64-linux-gnu/gio/modules"
+export GDK_PIXBUF_MODULEDIR="$CYCLOPS_APPDIR/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders"
+export XDG_DATA_DIRS="$CYCLOPS_APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+# Generate a relocated loader cache outside the read-only AppImage.
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/cyclops-wow-progression"
+mkdir -p "$cache"
+export GDK_PIXBUF_MODULE_FILE="$cache/loaders-$(printf %s "$CYCLOPS_APPDIR" | sha256sum | cut -c1-16).cache"
+sed "s|/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0|$CYCLOPS_APPDIR/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0|g" usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache > "$GDK_PIXBUF_MODULE_FILE"
+if [ "${1:-}" = '--askpass' ]; then
+    exec ./usr/bin/python3.12 app/askpass.py
+fi
+exec ./usr/bin/python3.12 app/desktop.py "$@"

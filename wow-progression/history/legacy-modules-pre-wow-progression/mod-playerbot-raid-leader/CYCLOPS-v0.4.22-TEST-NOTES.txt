@@ -1,0 +1,26 @@
+CYCLOPS v0.4.22 TEST NOTES
+=========================
+
+Live v0.4.21 finding
+--------------------
+After a healthy pack clear (39/39 alive, recovery complete), follower-glide repeated the same
+target indefinitely without another no-target/trash-pull/boss event. The v0.4.20 watchdog could
+not fire because it was scoped to the no-target branch.
+
+Change
+------
+- Adds a generic forward-progress watchdog outside the no-target branch.
+- Samples Main Tank position and route index while autonomous traversal is out of combat.
+- >=2 yd MT displacement or a route-index change counts as progress and resets the timer.
+- 15 seconds without either emits state=stalled.
+- On ordinary Move/Trash/Rally/Regroup/Wait nodes, skips exactly one breadcrumb, clears stale
+  route/nudge retry state, and emits state=escape.
+- NEVER blindly skips Boss/Risk/Interact/Checkpoint/Complete.
+- Existing v0.4.20 no-target watchdog remains as the more specific first-line recovery.
+
+Expected live signature
+-----------------------
+[RaidLeaderRouteProgress] ... state=stalled ... stationaryMs=15000 ...
+[RaidLeaderRouteProgress] ... state=escape oldIndex=... newIndex=...
+
+Then traversal should produce a new route nudge, trash pull, Risk action, or encounter acquisition.

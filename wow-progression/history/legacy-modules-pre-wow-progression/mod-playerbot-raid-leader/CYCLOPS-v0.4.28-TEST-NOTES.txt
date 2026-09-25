@@ -1,0 +1,12 @@
+CYCLOPS v0.4.28 TEST NOTES — HARD COMBAT INTERLOCK
+
+Invariant: if any managed raid member, MT, or selected target is already in combat, Raid Leader must not initiate another pull. Pending target is discarded; Playerbots owns combat; after quiet + recovery Raid Leader rescans.
+
+Watch for:
+[RaidLeaderPull] state=interrupted reason=raid-combat ... action=discard-and-rescan
+[RaidLeaderPull] state=interrupted reason=pre-pull-combat ... action=discard-and-rescan
+[RaidLeaderTraverse] state=pack-clear ...
+Then a fresh [RaidLeaderPull] policy=... state=selected.
+
+FAIL if a new trash-pull is issued while the managed raid is already fighting.
+Build-unconfirmed; B -> S required.

@@ -1,0 +1,24 @@
+Cyclops Raid Leader v0.4.23 - Main Tank Continuity + Deferred Recovery
+
+Live finding:
+- In the MC Flame Imp/death room, Talu died and traversal emitted main-tank-down then raid-hold.
+- 38 surviving bots were otherwise functional, so waiting for the exact corpse could deadlock the run.
+
+Change:
+- Main-tank death no longer applies a raid-wide +stay hold or waits for that exact bot.
+- Dead MT is recorded as a casualty and receives the proven Playerbots `release` command once when available.
+- Raid Leader immediately re-runs normal living Main Tank selection and continues traversal.
+- Former MT does not automatically reclaim tank ownership after revival.
+- If no living replacement exists, the existing no-main-tank outage path remains the emergency gate.
+
+Expected logs:
+[RaidLeaderTraverse] state=main-tank-down-continuity ... action=replace-and-continue
+[RaidLeaderRecovery] action=release-main-tank ...
+[RaidLeaderTraverse] state=main-tank-active ... action=continue
+
+Acceptance:
+1. Kill current MT during traversal.
+2. No `state=raid-hold apply=true` should be caused by MT death.
+3. A living replacement MT should be selected immediately and the raid should keep moving.
+4. Dead MT should release once and may corpse-run/revive independently.
+5. If it returns, it rejoins without forcing another MT handoff.

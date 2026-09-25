@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ -n "${CYCLOPS_APPDIR:-}" ]; then
+    exec "$CYCLOPS_APPDIR/AppRun" --askpass
+fi
+exec /usr/bin/python3 "$(dirname "$0")/../askpass.py"

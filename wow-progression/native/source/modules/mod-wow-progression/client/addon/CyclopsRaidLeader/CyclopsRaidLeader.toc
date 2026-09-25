@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: Cyclops Raid Leader
+## Notes: Unified Guild Progression and Raid Leader panel for acknowledged 5-player parties and 40-player raids.
+## Author: fluffy + Claude
+## Version: 1.1.3
+## X-WoW-Progression-Version: 0.2.1
+## SavedVariables: CyclopsRaidLeaderDB
+
+CyclopsRaidLeader.lua

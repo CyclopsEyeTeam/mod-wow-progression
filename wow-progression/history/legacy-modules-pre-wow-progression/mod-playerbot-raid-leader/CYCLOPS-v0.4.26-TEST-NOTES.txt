@@ -1,0 +1,25 @@
+Cyclops v0.4.26 — Casualty Reintegration
+
+Live finding
+- MC run fell to 33 living bots while dead bots remained stuck at the graveyard.
+- v0.4.24 source investigation had already established that grouped Playerbots do not have a reliable autonomous corpse-reclaim path.
+
+Changes
+1. Dead managed bots are tracked asynchronously while autonomous flow is active.
+2. Raid Leader sends Playerbots `release` once, then allows a configurable grace period (default 30s).
+3. If still dead after the timeout, rescue waits until the managed raid is OUT OF COMBAT, force-resurrects the bot, converts the corpse to bones, and TeleportTo() returns the living bot to a safe recorded MT-trail point (default 30yd behind MT; MT position fallback).
+4. Rescue never blocks living survivors and never battle-resurrects during combat.
+5. Boss READY now compares readyBots to aliveBots rather than all managedBots, so graveyard casualties do not deadlock progression while reintegration is pending.
+
+Expected logs
+[RaidLeaderCasualty] state=released ...
+[RaidLeaderCasualty] state=natural-return ...
+[RaidLeaderCasualty] state=rescue-revive ... teleport=accepted ...
+
+Config
+RaidLeader.AutonomousFlow.CasualtyReintegrationEnabled = 1
+RaidLeader.AutonomousFlow.CasualtyReintegrationTimeoutMs = 30000
+RaidLeader.AutonomousFlow.CasualtyReintegrationTrailLagDistance = 30
+
+Build status
+- Not compiled in this environment. B -> S required.

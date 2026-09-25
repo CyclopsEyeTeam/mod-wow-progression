@@ -1,0 +1,17 @@
+Cyclops Raid Leader v0.4.18 test
+
+Live finding from v0.4.17: autonomous traversal/casualty continuation is working, but the 40-player raid can split into two groups while moving through Molten Core.
+
+This build adds a SOFT COHESION LEASH:
+- Counts only living, same-instance managed bots. Dead/released casualties cannot block it.
+- Default radius: 45 yards from active Main Tank.
+- Default threshold: 85% of living managed bots.
+- Below threshold: stop the MT's current strategic movement and allow follower-glide to catch up.
+- At/above threshold: resume normal route/crawler traversal automatically.
+- Never requires 100%, avoiding a new AFK deadlock from one bad pathing bot.
+
+Expected logs:
+[RaidLeaderCohesion] state=hold ... alive=36 near=19 required=31 ...
+[RaidLeaderCohesion] state=resume ... alive=36 near=32 required=31 ...
+
+Test: B rebuild -> S start -> .raidleader go. Watch especially bridges/lava bends and post-pack movement.

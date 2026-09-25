@@ -1,0 +1,64 @@
+# Editor and operating-system noise
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+
+# Python and test caches
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Native build output
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+!wow-progression/native/desktop-launcher/console_input.so
+
+# Generated packages and archives
+*.AppImage
+*.AppImage.sha256
+*.deb
+*.rpm
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+
+# Logs, backups, runtime state and credentials
+*.log
+*.bak
+*.backup
+*.pid
+*.lock
+.installer/
+server/
+logs/
+backups/
+work/
+desktop.json
+mysql-*.cnf
+*.pem
+*.key
+.env
+!.env.example
+
+# WoW client/runtime data. The small custom patch below is intentional.
+*.MPQ
+*.mpq
+!wow-progression/client/patches/patch-Z.MPQ
+WTF/
+Cache/
+Screenshots/
+Errors/
+SavedVariables/

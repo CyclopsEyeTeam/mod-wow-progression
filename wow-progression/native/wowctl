@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-status}" in
+  start) sudo systemctl start ac-authserver ac-worldserver ;;
+  stop) sudo systemctl stop ac-worldserver ac-authserver ;;
+  restart) sudo systemctl restart ac-authserver ac-worldserver ;;
+  status) systemctl --no-pager --full status ac-authserver ac-worldserver || true ;;
+  logs) sudo journalctl -u ac-authserver -u ac-worldserver -f ;;
+  console)
+    sudo systemctl stop ac-worldserver
+    echo "Interactive worldserver console. Type 'server shutdown 0' to exit cleanly."
+    (cd "/mnt/e0c1f9cf-dfe9-4135-9aa1-9697141a36d9/wow-server-playerbots-native/server/bin" && "/mnt/e0c1f9cf-dfe9-4135-9aa1-9697141a36d9/wow-server-playerbots-native/server/bin/worldserver" -c "/mnt/e0c1f9cf-dfe9-4135-9aa1-9697141a36d9/wow-server-playerbots-native/server/etc/worldserver.conf")
+    sudo systemctl start ac-worldserver
+    ;;
+  backup) exec "/mnt/e0c1f9cf-dfe9-4135-9aa1-9697141a36d9/wow-server-playerbots-native/install-wow-native.sh" --backup --install-dir "/mnt/e0c1f9cf-dfe9-4135-9aa1-9697141a36d9/wow-server-playerbots-native" ;;
+  *) echo "Usage: $0 {start|stop|restart|status|logs|console|backup}"; exit 2 ;;
+esac

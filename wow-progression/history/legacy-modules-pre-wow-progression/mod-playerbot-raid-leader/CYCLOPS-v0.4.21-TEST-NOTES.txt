@@ -1,0 +1,17 @@
+Cyclops Raid Leader v0.4.21 test
+
+Adds generic boss-area sanitation before autonomous boss activation.
+
+When a catalog boss is detected out of combat, Raid Leader scans 55 yards around the boss for ordinary hostile trash. If trash exists, the boss is temporarily excluded from traversal target selection and the existing crawler clears trash first. The scan repeats each update. Once no eligible trash remains, normal encounter READY/pull begins.
+
+Safety rules:
+- An already-engaged boss bypasses sanitation immediately; Playerbots owns combat.
+- Other catalog bosses are never treated as trash.
+- Existing v0.4.20 encounter movement ownership guard remains intact.
+- Existing Risk, cohesion, casualty continuity, route watchdog behavior is unchanged.
+
+Expected logs:
+[RaidLeaderBossPrep] state=trash-near-boss boss=... nearbyTrash=... radius=55 action=clear-first
+[RaidLeaderBossPrep] state=area-clear boss=... radius=55 action=begin-encounter
+
+Primary test: dense MC boss areas (Garr / Baron Geddon / Shazzrah). Verify trash is cleared before a clean boss pull, unless the boss is accidentally engaged first.

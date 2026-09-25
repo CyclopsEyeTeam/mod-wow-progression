@@ -1,0 +1,23 @@
+CYCLOPS v0.4.27 TEST NOTES — ADAPTIVE AUTO PULL
+
+Goal: prove trash pulls are selected from live geometry instead of always using one opening.
+
+Expected logs:
+  [RaidLeaderPull] policy=direct state=selected ...
+  [RaidLeaderPull] policy=pull-back state=selected ...
+  [RaidLeaderPull] policy=safe state=approach ...
+  [RaidLeaderPull] policy=safe state=selected ...
+  [RaidLeaderPull] policy=... state=accepted ... trailRetreat=...
+
+Inputs logged: distance, LOS, crowded, Risk, nearby hostile.
+
+MC focus: Flame Imp corridor/room. Risk should continue to throttle long approaches. Once a safe pull is accepted, the MT should retreat toward previously-walked trail rather than the spectating player.
+
+Regression checks:
+- Boss encounter movement remains Playerbots-owned.
+- No pull retreat toward the human in spectate mode.
+- Existing Risk controlled-approach still works.
+- Casualty reintegration v0.4.26 still runs asynchronously.
+- Direct pulls should not perform a Raid Leader retreat.
+
+Build status: unconfirmed. Run launcher B -> S.

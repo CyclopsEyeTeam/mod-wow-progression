@@ -1,0 +1,18 @@
+Cyclops v0.4.15 test — empty-space traversal watchdog
+
+Live MC finding after Magmadar:
+  state=no-target ... streak=74
+  follower-glide continued, but the Main Tank made no useful route progress.
+
+Fix:
+- Empty crawler scans still drive the authored route.
+- Reaching ANY route node resets traversalNoTargetStreak to zero (real progress).
+- If the same node sees 5 consecutive empty scans (~10 sec default), Raid Leader force-reissues that route MovePoint once.
+- It repeats only every 5 stalled scans if still stuck; normal moving paths keep the existing dedup guard.
+- New route log fields: noTargetStreak and forceReissue; watchdog state appears as state=nudge-watchdog.
+
+Architecture preserved:
+  Route = where to go.
+  Crawler = what to fight.
+  Playerbots = how to fight.
+An empty crawler scan is not permission to stop the route forever.

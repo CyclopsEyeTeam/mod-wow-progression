@@ -1,0 +1,135 @@
+###################################################################################################
+#  Guild Progression
+###################################################################################################
+
+# Master switch. When disabled, Load() skips the database entirely and every command reports
+# the module as disabled; existing guild_progression_* rows are left untouched either way.
+GuildProgression.Enable = 1
+
+# Verbose worldserver log output under the "module.playerbot.guildprogression" logger.
+GuildProgression.Debug = 0
+
+# Bracket assumed by .guildprog create when the caller doesn't pass one explicitly through
+# other tooling. Must be 60, 70, or 80 (GUILDPROGRESSIONDESIGN.md section 2.2) — anything
+# else is rejected at load and this falls back to 60.
+GuildProgression.DefaultBracket = 60
+
+# Phase 2: keep every bound-and-online roster member's level tracking their guild
+# owner's level with no player action required. A member is snapped to the owner's
+# current level (PlayerbotFactory + GiveLevel, non-destructive — gear/talents/quest
+# progress are preserved) the moment the owner levels up, once at adoption time if
+# the new member happens to be online right then, and once more when a member logs
+# in (catching up any drift that happened while they were offline). Set to 0 to
+# manage roster levels by hand instead.
+GuildProgression.LevelSync = 1
+
+# v0.3.2: adoption alone never puts a character into the world -- AddClass-pool bot
+# accounts (the .guildprog fill source) are deliberately exempt from
+# RandomPlayerbotMgr's own automatic login/churn cycle, which is exactly what keeps
+# their identity stable, but it also means nothing else will ever log them in. When
+# on, a freshly adopted member is brought online immediately (if its guild owner is
+# in the world), through the same real ".playerbot add <name>" command path. Set to
+# 0 to manage roster login by hand via ".guildprog online" instead. Either way,
+# ".guildprog online" can be run any time to catch up an already-adopted roster.
+GuildProgression.AutoLoginOnAdopt = 1
+
+# v0.3.3: whenever a guild owner logs in, any bound roster member who is not
+# already online is brought online with them automatically, the same real way
+# ".guildprog online" does it -- "if the player is on, the guild should be on"
+# for ordinary play, with no command to remember. AutoLoginOnAdopt above only
+# covers the moment of adoption; this covers every subsequent login. Set to 0
+# to go back to logging the roster in by hand via ".guildprog online".
+GuildProgression.AutoLoginWithOwner = 1
+
+# v0.3.4 (live-test finding): a live retest reported the roster still coming up
+# offline despite AutoLoginWithOwner=1 and a rebuild -- whether that's the login
+# hook missing its moment for some timing reason or something else isn't pinned
+# down, so rather than chase it further this adds a standing safety net: every
+# GuildProgression.AutoLoginSweepIntervalMs (below), every currently online guild
+# owner is checked and any offline roster member is brought online the same real
+# way, independent of whether the login hook already caught them. Set to 0 to run
+# with only the login-triggered AutoLoginWithOwner above (and manual ".guildprog
+# online"). Has no effect if AutoLoginWithOwner above is 0.
+GuildProgression.AutoLoginPeriodicSweep = 1
+
+# How often the periodic sweep above runs, in milliseconds. This walks every
+# online player and does real character-login work for each guild owner found
+# with an offline roster member, so it's kept well above the coordinator-tick
+# cadence this project otherwise favors (RaidLeader.UpdateIntervalMs = 500) --
+# 30 seconds is frequent enough that a missed login is caught quickly without
+# doing that work every tick. Values below 5000 are clamped up to 5000 with a
+# warning in the log, to keep a misconfigured value from hammering the login path.
+GuildProgression.AutoLoginSweepIntervalMs = 30000
+
+# v0.3.7 (live-test finding): logging a roster member into the world (above) doesn't
+# by itself make it DO anything -- confirmed from mod-playerbots source that a bot
+# added this way is never inserted into RandomPlayerbotMgr's own internal "active
+# random bot" set, so it's invisible to the tick that makes ordinary random bots
+# grind, quest, and gear themselves autonomously. It just stands wherever it logged
+# in. When enabled, the same periodic sweep interval above also calls the public
+# RandomPlayerbotMgr::ProcessBot(Player*) once per online roster member that is NOT
+# currently grouped with a real player (skipped while grouped so inviting a bot into
+# your raid doesn't get fought by this -- it won't get randomly teleported off to
+# grind mid-raid). This is what actually lets an idle guild bot level and gear up on
+# its own between raids. Set to 0 to leave roster bots purely as manually-invited
+# followers with no autonomous activity of their own.
+GuildProgression.AutoActivateIdleRoster = 1
+
+# v0.3.9 (live-test finding): AutoActivateIdleRoster's ProcessBot call above is itself
+# gated behind mod-playerbots' own re-randomize cooldown, which on this server's live
+# playerbots.conf ranges from 2 HOURS to 2 WEEKS between teleport reconsiderations for
+# a given bot -- fine for mod-playerbots' own ambient world population, far too slow
+# for an actively leveling/gearing guild roster (confirmed live: a bot made soulstones/
+# healthstones and drank up, i.e. Randomize fired, then never moved again; the same
+# no-movement symptom reproduced even starting a fresh roster at level 1, ruling out
+# level cap as the cause). When enabled, every idle-roster sweep also independently
+# calls RandomTeleportForLevel (a public API with no cooldown of its own) for any
+# alive, out-of-combat, ungrouped roster bot that ProcessBot found non-idle this pass,
+# paced by RosterTravelIntervalMs below instead of mod-playerbots' own multi-hour/week
+# gate. Set to 0 to fall back to relying solely on mod-playerbots' own pacing.
+GuildProgression.AutoForceRosterTravel = 1
+
+# Minimum real time (ms) between two forced teleports for the SAME roster bot via the
+# option above. This is the actual "how often does an idle roster bot relocate to keep
+# leveling/questing" dial for this module -- deliberately far shorter than mod-playerbots'
+# own randomize-gated teleport cadence. Values below 30000 are clamped up to 30000 with
+# a warning in the log, to avoid fighting mod-playerbots' own per-teleport movement/
+# loading work every sweep.
+GuildProgression.RosterTravelIntervalMs = 300000
+
+# New characters learn all eleven primary and three secondary Wrath professions
+# on their first login. This intentionally removes the normal two-primary-
+# profession choice for this progression realm; recipes and skill ranks must still
+# be learned normally. Existing characters are not retroactively changed.
+GuildProgression.AllProfessionsOnFirstLogin = 1
+
+# Make profession work portable: carried profession-tool checks are replaced
+# by the permanent Cyclops Tool (item 990204), while profession-only anvils,
+# forges, cooking fires, and other crafting stations are removed. Fishing poles
+# remain equipped fishing gear. Reagents, recipes, skill ranks, mining veins,
+# herbs, and skinnable creatures remain required.
+GuildProgression.PortableProfessions = 1
+
+# Keep raid difficulty tunable relative to the era it belongs to. These hooks
+# apply only to catalogued raid maps; creatures owned by players are excluded.
+# Stock values are preserved at 1.0 until live testing establishes a measured
+# bracket-specific retune. Health and outgoing damage can then be adjusted
+# independently without flattening level-60, level-70, and level-80 content
+# into one global difficulty setting.
+GuildProgression.BracketRelativeDifficulty.Enable = 1
+GuildProgression.BracketRelativeDifficulty.60.HealthMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.60.DamageMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.70.HealthMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.70.DamageMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.80.HealthMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.80.DamageMultiplier = 1.0
+
+# v0.4.8 (PROGRESSIONSPINEDESIGN.md section 0g -- the "Cyclops Eye" item). How long Marshal
+# Ondrik Cyclops sticks around after a player uses their Cyclops Eye, in milliseconds --
+# matches the user's own "spawn there for 2min" spec as the default.
+GuildProgression.CyclopsEyeSummonDurationMs = 120000
+
+# v0.4.8: item-level reuse cooldown for the Cyclops Eye, in milliseconds -- purely an
+# anti-spam guard (section 0g: "a short reuse cooldown ... not a balance concern"), not a
+# balance dial. Values below 5000 are clamped up to 5000 with a warning in the log.
+GuildProgression.CyclopsEyeReuseCooldownMs = 60000

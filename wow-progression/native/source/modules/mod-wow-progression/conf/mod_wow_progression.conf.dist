@@ -1,0 +1,684 @@
+###################################################################################################
+#  WoW Progression 0.2.1
+#
+#  One file owns both internal subsystems. Legacy GuildProgression.* and RaidLeader.* keys are
+#  retained deliberately so existing active configurations can be migrated without behavior drift.
+###################################################################################################
+
+###################################################################################################
+#  Guild Progression
+###################################################################################################
+
+# Master switch. When disabled, Load() skips the database entirely and every command reports
+# the module as disabled; existing guild_progression_* rows are left untouched either way.
+GuildProgression.Enable = 1
+
+# Verbose worldserver log output under the "module.wowprogression.guildprogression" logger.
+GuildProgression.Debug = 0
+
+# Bracket assumed by .guildprog create when the caller doesn't pass one explicitly through
+# other tooling. Must be 60, 70, or 80 (GUILDPROGRESSIONDESIGN.md section 2.2) — anything
+# else is rejected at load and this falls back to 60.
+GuildProgression.DefaultBracket = 60
+
+# Phase 2: keep every bound-and-online roster member's level tracking their guild
+# owner's level with no player action required. A member is snapped to the owner's
+# current level (PlayerbotFactory + GiveLevel, non-destructive — gear/talents/quest
+# progress are preserved) the moment the owner levels up, once at adoption time if
+# the new member happens to be online right then, and once more when a member logs
+# in (catching up any drift that happened while they were offline). Set to 0 to
+# manage roster levels by hand instead.
+GuildProgression.LevelSync = 1
+
+# v0.3.2: adoption alone never puts a character into the world -- AddClass-pool bot
+# accounts (the .guildprog fill source) are deliberately exempt from
+# RandomPlayerbotMgr's own automatic login/churn cycle, which is exactly what keeps
+# their identity stable, but it also means nothing else will ever log them in. When
+# on, a freshly adopted member is brought online immediately (if its guild owner is
+# in the world), through the same real ".playerbot add <name>" command path. Set to
+# 0 to manage roster login by hand via ".guildprog online" instead. Either way,
+# ".guildprog online" can be run any time to catch up an already-adopted roster.
+GuildProgression.AutoLoginOnAdopt = 1
+
+# v0.3.3: whenever a guild owner logs in, any bound roster member who is not
+# already online is brought online with them automatically, the same real way
+# ".guildprog online" does it -- "if the player is on, the guild should be on"
+# for ordinary play, with no command to remember. AutoLoginOnAdopt above only
+# covers the moment of adoption; this covers every subsequent login. Set to 0
+# to go back to logging the roster in by hand via ".guildprog online".
+GuildProgression.AutoLoginWithOwner = 1
+
+# v0.3.4 (live-test finding): a live retest reported the roster still coming up
+# offline despite AutoLoginWithOwner=1 and a rebuild -- whether that's the login
+# hook missing its moment for some timing reason or something else isn't pinned
+# down, so rather than chase it further this adds a standing safety net: every
+# GuildProgression.AutoLoginSweepIntervalMs (below), every currently online guild
+# owner is checked and any offline roster member is brought online the same real
+# way, independent of whether the login hook already caught them. Set to 0 to run
+# with only the login-triggered AutoLoginWithOwner above (and manual ".guildprog
+# online"). Has no effect if AutoLoginWithOwner above is 0.
+GuildProgression.AutoLoginPeriodicSweep = 1
+
+# How often the periodic sweep above runs, in milliseconds. This walks every
+# online player and does real character-login work for each guild owner found
+# with an offline roster member, so it's kept well above the coordinator-tick
+# cadence this project otherwise favors (RaidLeader.UpdateIntervalMs = 500) --
+# 30 seconds is frequent enough that a missed login is caught quickly without
+# doing that work every tick. Values below 5000 are clamped up to 5000 with a
+# warning in the log, to keep a misconfigured value from hammering the login path.
+GuildProgression.AutoLoginSweepIntervalMs = 30000
+
+# v0.3.7 (live-test finding): logging a roster member into the world (above) doesn't
+# by itself make it DO anything -- confirmed from mod-playerbots source that a bot
+# added this way is never inserted into RandomPlayerbotMgr's own internal "active
+# random bot" set, so it's invisible to the tick that makes ordinary random bots
+# grind, quest, and gear themselves autonomously. It just stands wherever it logged
+# in. When enabled, the same periodic sweep interval above also calls the public
+# RandomPlayerbotMgr::ProcessBot(Player*) once per online roster member that is NOT
+# currently grouped with a real player (skipped while grouped so inviting a bot into
+# your raid doesn't get fought by this -- it won't get randomly teleported off to
+# grind mid-raid). This is what actually lets an idle guild bot level and gear up on
+# its own between raids. Set to 0 to leave roster bots purely as manually-invited
+# followers with no autonomous activity of their own.
+GuildProgression.AutoActivateIdleRoster = 1
+
+# v0.3.9 (live-test finding): AutoActivateIdleRoster's ProcessBot call above is itself
+# gated behind mod-playerbots' own re-randomize cooldown, which on this server's live
+# playerbots.conf ranges from 2 HOURS to 2 WEEKS between teleport reconsiderations for
+# a given bot -- fine for mod-playerbots' own ambient world population, far too slow
+# for an actively leveling/gearing guild roster (confirmed live: a bot made soulstones/
+# healthstones and drank up, i.e. Randomize fired, then never moved again; the same
+# no-movement symptom reproduced even starting a fresh roster at level 1, ruling out
+# level cap as the cause). When enabled, every idle-roster sweep also independently
+# calls RandomTeleportForLevel (a public API with no cooldown of its own) for any
+# alive, out-of-combat, ungrouped roster bot that ProcessBot found non-idle this pass,
+# paced by RosterTravelIntervalMs below instead of mod-playerbots' own multi-hour/week
+# gate. Set to 0 to fall back to relying solely on mod-playerbots' own pacing.
+GuildProgression.AutoForceRosterTravel = 1
+
+# Grant idle managed-roster bots the standard autonomous Playerbots strategies
+# used while they are not grouped with a real player.
+GuildProgression.AutoGrantAutonomy = 1
+
+# Keep managed-roster talent builds synchronized with their assigned role and
+# current progression bracket when they are prepared.
+GuildProgression.AutoSyncTalents = 1
+
+# Minimum real time (ms) between two forced teleports for the SAME roster bot via the
+# option above. This is the actual "how often does an idle roster bot relocate to keep
+# leveling/questing" dial for this module -- deliberately far shorter than mod-playerbots'
+# own randomize-gated teleport cadence. Values below 30000 are clamped up to 30000 with
+# a warning in the log, to avoid fighting mod-playerbots' own per-teleport movement/
+# loading work every sweep.
+GuildProgression.RosterTravelIntervalMs = 300000
+
+# New characters learn all eleven primary and three secondary Wrath professions
+# on their first login. This intentionally removes the normal two-primary-
+# profession choice for this progression realm; recipes and skill ranks must still
+# be learned normally. Existing characters are not retroactively changed.
+GuildProgression.AllProfessionsOnFirstLogin = 1
+
+# Make profession work portable: carried profession-tool checks are replaced
+# by the permanent Cyclops Tool (item 990204), while profession-only anvils,
+# forges, cooking fires, and other crafting stations are removed. Fishing poles
+# remain equipped fishing gear. Reagents, recipes, skill ranks, mining veins,
+# herbs, and skinnable creatures remain required.
+GuildProgression.PortableProfessions = 1
+
+# Share profession skill ranks and current levels between every character on
+# the same account. The highest value learned by any character is reconciled
+# on login and whenever a profession skill changes. Recipe knowledge remains
+# character-specific, so guild artisans still have distinct capabilities.
+GuildProgression.AccountBoundProfessionLevels = 1
+
+# Allow a managed guild owner to ask the strongest living, out-of-combat
+# Active-roster enchanter to improve their equipped uncommon-or-better items.
+# Only permanent enchant recipes that bot genuinely knows are considered;
+# existing stronger enchantments are never replaced.
+GuildProgression.GuildEnchanter = 1
+
+# WoW Progression realm conveniences. The leveling multiplier is applied to
+# kill, quest, Dungeon Finder quest, and exploration XP. AllFlightPaths uses
+# the core's native faction-aware taxi mask.
+WowProgression.QualityOfLife.LevelingMultiplier = 1.33
+WowProgression.QualityOfLife.AllFlightPaths = 1
+
+# Minimum absolute roll chances for ordinary, ungrouped open-world loot rows.
+# Dungeon and raid maps, quest items, reference loot, and grouped loot rows are
+# excluded so authored instance loot remains unchanged.
+WowProgression.QualityOfLife.OpenWorldLootFloors.Enable = 1
+WowProgression.QualityOfLife.OpenWorldLootFloors.Uncommon = 15.0
+WowProgression.QualityOfLife.OpenWorldLootFloors.Rare = 10.0
+WowProgression.QualityOfLife.OpenWorldLootFloors.Epic = 6.5
+
+# Managed owners and roster members stop gaining levels at 60/70/80. Classic
+# Naxxramas completion unlocks 70; Sunwell completion unlocks 80.
+WowProgression.BracketLock.Enable = 1
+
+# Development only. The command is still SEC_ADMINISTRATOR when enabled:
+#   .guildprog simulate <raidKey> [clearCount]
+WowProgression.AdminMilestoneSimulation.Enable = 0
+
+# Keep raid difficulty tunable relative to the era it belongs to. These hooks
+# apply only to catalogued raid maps; creatures owned by players are excluded.
+# Stock values are preserved at 1.0 until live testing establishes a measured
+# bracket-specific retune. Health and outgoing damage can then be adjusted
+# independently without flattening level-60, level-70, and level-80 content
+# into one global difficulty setting.
+GuildProgression.BracketRelativeDifficulty.Enable = 1
+GuildProgression.BracketRelativeDifficulty.60.HealthMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.60.DamageMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.70.HealthMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.70.DamageMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.80.HealthMultiplier = 1.0
+GuildProgression.BracketRelativeDifficulty.80.DamageMultiplier = 1.0
+
+# v0.4.8 (PROGRESSIONSPINEDESIGN.md section 0g -- the "Cyclops Eye" item). How long Marshal
+# Ondrik Cyclops sticks around after a player uses their Cyclops Eye, in milliseconds --
+# matches the user's own "spawn there for 2min" spec as the default.
+GuildProgression.CyclopsEyeSummonDurationMs = 120000
+
+# v0.4.8: item-level reuse cooldown for the Cyclops Eye, in milliseconds -- purely an
+# anti-spam guard (section 0g: "a short reuse cooldown ... not a balance concern"), not a
+# balance dial. Values below 5000 are clamped up to 5000 with a warning in the log.
+GuildProgression.CyclopsEyeReuseCooldownMs = 60000
+###################################################################################################
+#  Playerbot Raid Leader
+###################################################################################################
+
+# Master switch.
+RaidLeader.Enable = 1
+
+# v0.5 ownership model: Main Tank leads travel; Raid Leader scans, forms and commits one pull;
+# Playerbots owns combat. Set SimplifiedController=0 for the legacy v0.4 traversal stack.
+RaidLeader.V05.SimplifiedController = 1
+RaidLeader.V05.StrictCombatYield = 1
+RaidLeader.V05.Formation.Enabled = 1
+RaidLeader.V05.Formation.ArrivalRadius = 3.0
+RaidLeader.V05.Formation.LateralSpacing = 3.0
+
+# How often the coordinator evaluates enabled raids. Keep this modest: the actual boss AI remains
+# inside mod-playerbots; Raid Leader only watches encounter state and fills documented gaps.
+RaidLeader.UpdateIntervalMs = 500
+
+# Print encounter/profile notices to the human raid leader.
+RaidLeader.AnnounceEncounter = 1
+RaidLeader.AdvisoryMessages = 1
+
+# Automatically issue source-backed Playerbot chat commands from encounter profiles.
+RaidLeader.AutomateDocumentedCommands = 1
+
+# Restore temporary strategies when an encounter ends (for example co -tremor / co +boost cleanup).
+RaidLeader.RestoreStrategiesAfterEncounter = 1
+
+# Number of milliseconds an encounter may temporarily disappear from target/combat detection before
+# Raid Leader considers it ended. Helps with phase changes and bosses that momentarily vanish.
+RaidLeader.EncounterLostGraceMs = 10000
+
+# Curator: guide recommends co -boost before combat and co +boost during Evocation. Raid Leader
+# uses Curator mana <= this percentage as the Evocation trigger and turns boost back off after mana
+# rises above 20%. Set to 0 to disable the heuristic phase rule while keeping the pre-pull command.
+RaidLeader.CuratorEvocationManaPct = 5
+
+# Lurker: when enabled, issue "equip upgrade" on encounter recognition. This is specifically useful
+# when bot fishing is enabled and bots have fishing poles equipped when Lurker spawns.
+RaidLeader.LurkerAutoEquipUpgrade = 1
+
+# Nefarian: the guide documents co -tank assist for the main tank in Phase 3. Exact phase events are
+# not exposed through this overlay yet, so this HP heuristic is OFF by default. Set e.g. 22 to enable.
+RaidLeader.NefarianPhase3HealthPct = 0
+
+# Autonomous encounter-flow feature gate for raids with a route profile (currently Molten Core and
+# Blackwing Lair). WoW Progression keeps the feature available, but it does not start on raid entry.
+# Intended control boundary:
+#     enter raid -> .raidleader on -> .raidleader go
+RaidLeader.AutonomousFlow.Enable = 1
+
+# Require explicit player authorization before Raid Leader may issue autonomous pulls.
+# ON = coordinator/watch, GO = autonomous run.
+RaidLeader.AutonomousFlow.RequireGoCommand = 1
+
+# Expose a completed raid flow through the sibling Guild Progression subsystem's public manager
+# interface. Disable this to keep raid completion from changing persistent guild progression.
+RaidLeader.GuildProgressionCompletionHookEnabled = 1
+
+# After a successful acknowledged Guild Progression raid clear, leave the managed raid assembled
+# for looting and then queue its safe roster-only dismissal. Standalone groups are never affected.
+RaidLeader.GuildProgressionAutoDismissEnabled = 1
+RaidLeader.GuildProgressionAutoDismissDelayMs = 60000
+
+# A continuously ready raid must remain stable for this long before the single pull attempt. Ready
+# and pull timeouts pause the flow; Raid Leader does not retry a rejected or timed-out pull.
+RaidLeader.AutonomousFlow.ReadyStableMs = 3000
+RaidLeader.AutonomousFlow.ReadyTimeoutMs = 60000
+RaidLeader.AutonomousFlow.PullTimeoutMs = 15000
+
+# Bounded window for a catalogued encounter start. This covers Ragnaros through Majordomo,
+# Razorgore orb/egg control, and Vaelastrasz dialogue. The action interval throttles repeated
+# orb/egg interaction attempts; once ordinary boss combat begins, Playerbots owns it.
+RaidLeader.AutonomousFlow.ScriptedActivationTimeoutMs = 300000
+RaidLeader.AutonomousFlow.ScriptedActionIntervalMs = 1500
+# Maximum failed attempts at a mandatory scripted object interaction before progression pauses.
+RaidLeader.AutonomousFlow.ScriptedInteractionMaxAttempts = 8
+
+# Recovery waits for the leader and every SURVIVING managed same-instance bot to be out of combat.
+# Dead bots are casualties, not a permanent blocker. Raid Leader may issue Playerbots `release` once
+# per dead bot, then continue with the surviving raid. If the normal recovery window times out while
+# combat is quiet, ContinueWithSurvivors keeps the AFK run moving instead of entering PAUSED.
+RaidLeader.AutonomousFlow.RecoveryStableMs = 5000
+RaidLeader.AutonomousFlow.RecoveryTimeoutMs = 120000
+RaidLeader.AutonomousFlow.RecoveryReleaseDeadBots = 1
+RaidLeader.AutonomousFlow.RecoveryContinueWithSurvivors = 1
+
+# A mass casualty is a wipe, not a degraded survivor run. Once combat is quiet for the delay,
+# revive and regroup the managed roster at the current authored route gate before retrying.
+RaidLeader.AutonomousFlow.WipeRecoveryEnabled = 1
+RaidLeader.AutonomousFlow.WipeRecoveryDeadPct = 50
+RaidLeader.AutonomousFlow.WipeRecoveryDelayMs = 10000
+
+# Ready guards. Mana only applies to bots whose class/spec has a mana pool.
+RaidLeader.AutonomousFlow.ReadyMinHealthPct = 90
+RaidLeader.AutonomousFlow.ReadyMinManaPct = 75
+RaidLeader.AutonomousFlow.ReadyMaxDistance = 60
+RaidLeader.AutonomousFlow.RequireAllManagedBotsReady = 1
+
+# v0.4.38 boss safety, direct user request ("if boss found make sure no surrounding mobs before
+# boss pull, if boss moving always safe pull etc"). Both checks are the LAST readiness gate right
+# before a boss pull commits -- later than and independent of the existing BOSS-AREA SANITATION
+# gate above, which only blocks entering BeginEncounter in the first place.
+RaidLeader.AutonomousFlow.BossSurroundingMobsGateEnabled = 1
+
+# How close (yards) a hostile may be to the boss before the surrounding-mobs gate blocks the pull.
+RaidLeader.AutonomousFlow.BossSurroundingMobsRadius = 20
+
+# Search cap only -- bounds scan cost, the gate itself only cares whether the count is nonzero.
+RaidLeader.AutonomousFlow.BossSurroundingMobsMaxCount = 5
+
+# If the boss is moving at the moment of commit, require real line of sight and distance under
+# Traversal.AutoPull.SafeDistance (below) before the pull is allowed through. A stationary boss is
+# entirely unaffected by this gate.
+RaidLeader.AutonomousFlow.BossMovingSafePullEnabled = 1
+
+# If a moving boss is actually closing distance on the Main Tank inside this range, shift every
+# managed, out-of-combat raider backward over the Main Tank's recorded safe trail. This only runs
+# during READY; once combat begins, Playerbots has full movement and combat control.
+RaidLeader.AutonomousFlow.BossApproachRetreatEnabled = 1
+RaidLeader.AutonomousFlow.BossApproachRetreatTriggerDistance = 45
+RaidLeader.AutonomousFlow.BossApproachRetreatStepDistance = 8
+RaidLeader.AutonomousFlow.BossApproachClosingToleranceDistance = 0.25
+RaidLeader.AutonomousFlow.BossApproachRetreatCooldownMs = 1500
+
+# A catalog-opted-in roaming boss that collides with the raid before its planned pull gets one
+# short Main-Tank drag toward recorded safe ground. Baron Geddon is currently the only opted-in
+# encounter. This is deliberately bounded: Raid Leader moves only the Main Tank, reissues the safe
+# nudge briefly through fear/path interruptions, then returns complete combat control to Playerbots.
+RaidLeader.AutonomousFlow.UnexpectedBossPickupFallbackEnabled = 1
+RaidLeader.AutonomousFlow.UnexpectedBossPickupFallbackDistance = 30
+RaidLeader.AutonomousFlow.UnexpectedBossPickupFallbackArrivalRadius = 4
+RaidLeader.AutonomousFlow.UnexpectedBossPickupFallbackMaxMs = 12000
+RaidLeader.AutonomousFlow.UnexpectedBossPickupFallbackReissueMs = 750
+
+# Verbose worldserver log output.
+RaidLeader.Debug = 0
+
+
+###################################################################################################
+#  Autonomous traversal (experimental v0.3)
+###################################################################################################
+
+# After ".raidleader go", let the Main Tank automatically acquire and pull nearby hostile trash
+# whenever no catalog boss encounter is active.
+RaidLeader.AutonomousFlow.Traversal.Enable = 1
+
+# Search around the Main Tank, not the human leader. This allows the scan anchor to crawl forward
+# as the tank advances through trash. Keep conservative to reduce through-wall/pathing selections.
+RaidLeader.AutonomousFlow.Traversal.ScanRadius = 70
+
+# If combat begins while the Main Tank is still approaching a different, unengaged target, discard
+# that intended target, cancel its movement order, and assign the tank once to the creature that
+# actually established aggro. Playerbots owns the fight immediately after this diversion edge.
+RaidLeader.AutonomousFlow.Traversal.DivertOnIncidentalAggroEnabled = 1
+
+# Combat must remain quiet this long before the controller considers the current trash pack clear.
+RaidLeader.AutonomousFlow.Traversal.CombatQuietMs = 2500
+
+# Delay between empty scans/rejected pull retries.
+RaidLeader.AutonomousFlow.Traversal.RetryMs = 2000
+
+# v0.4.5 (2026-08-30, live-test finding -- "made it far" then a full raid wipe): before this, the
+# only thing gating the next trash pull was the quiet timer above -- no health/mana check at all,
+# so the raid could get chain-pulled straight from one pack into the next while still low from the
+# last one. When true, the next pull also waits until every alive, same-instance managed bot is
+# above RecoveryMinHealthPct/RecoveryMinManaPct below, plus the flat RecoveryExtraMs floor. This is
+# the actual "gradual/slow clear" gate -- set to 0 to go back to quiet-timer-only pacing.
+RaidLeader.AutonomousFlow.Traversal.RequireRecovery = 1
+
+# Minimum health%% every alive, same-instance managed bot must have before the next pull is
+# allowed. Deliberately separate from ReadyMinHealthPct above -- trash pacing and "may I pull the
+# boss" are different questions and may want different thresholds. Only checked while
+# RequireRecovery = 1.
+RaidLeader.AutonomousFlow.Traversal.RecoveryMinHealthPct = 80
+
+# Minimum mana%% for any alive, same-instance managed bot that actually has a mana pool
+# (non-mana classes are never checked). 0 disables the mana half of the gate. Only checked while
+# RequireRecovery = 1.
+RaidLeader.AutonomousFlow.Traversal.RecoveryMinManaPct = 50
+
+# Flat minimum pacing floor in milliseconds, applied ON TOP OF CombatQuietMs above and the
+# health/mana gate above -- even a raid that's instantly back to full after a pull still waits at
+# least this long before the next one. This is the real "how slow/gradual" dial: raise it for a
+# slower, more deliberate crawl, or set to 0 to pull again the instant the raid is topped off.
+RaidLeader.AutonomousFlow.Traversal.RecoveryExtraMs = 4000
+
+# v0.4.6 (2026-08-30, debug handoff -- "return-to-player" after a stuck pull): a target that times
+# out on the pull-stuck check below is dropped and traversal keeps going by itself now, instead of
+# restoring Main Tank follow and pausing the whole flow. This is how long (ms) that abandoned
+# target stays excluded from re-selection, so a single unreachable/bugged mob can't just get
+# re-locked on the very next scan and time out in an identical loop. 0 disables the cooldown
+# (not recommended -- that's what let the old bug's near-cousin, an immediate re-stick, happen).
+RaidLeader.AutonomousFlow.Traversal.StuckCooldownMs = 30000
+
+# v0.3.3 HOTFIX: this and the two options below are now IGNORED by the engine -- both the
+# leader-to-Main-Tank anchor and the no-target forward nudge were removed entirely after live
+# testing (2026-08-29) showed a raw teleport with no ground-height validation put the human
+# leader through the floor at the raid entrance, and made the Main Tank appear to warp around.
+# Left here (defaulted off/0) only so re-copying this .dist doesn't silently change anything if
+# a future build restores real, ground-validated movement behind these same option names.
+RaidLeader.AutonomousFlow.Traversal.AdvanceLeaderToMainTank = 0
+
+# Only advance the leader if farther than this many yards from the Main Tank. Currently unused --
+# see the HOTFIX note above.
+RaidLeader.AutonomousFlow.Traversal.LeaderAnchorDistance = 25
+
+# Currently unused -- see the HOTFIX note above. Was: after this many consecutive empty scans,
+# nudge the Main Tank forward AdvanceStepDistance yards along its current facing and rescan.
+RaidLeader.AutonomousFlow.Traversal.NoTargetAdvanceAfter = 0
+RaidLeader.AutonomousFlow.Traversal.AdvanceStepDistance = 15
+
+# v0.3.5: use authored per-raid route nodes (RaidLeaderCatalog / RaidLeaderRouteCatalog.cpp,
+# loaded from real '.raidleader route dump' captures) for progress tracking and leader advisory
+# text -- e.g. telling the leader which direction the recorded route goes next when a no-target
+# scan stalls. Read-only: this never moves anyone by itself, unlike the teleport mechanisms
+# removed above. v0.4.3 (2026-08-30) ADDED a second effect gated on this same option: it also
+# biases which nearby hostile the Main Tank pulls next (see RouteAnchorLookaheadDistance below) --
+# still never moves anyone directly, but it does change which of the already-in-range candidates
+# gets chosen. Set to 0 to fall back to fully route-blind behavior (nearest-hostile pulls only, no
+# progress narration either).
+RaidLeader.AutonomousFlow.Traversal.RouteAwareness = 1
+
+# v0.4.3 (2026-08-30, live-test finding -- "we hit a lot of routes before making it anywhere"):
+# how far ahead, in yards walked along the authored route's own recorded distances, the Main
+# Tank's pull-target scan aims. Without this, FindTraversalTarget always picked whichever hostile
+# was simply nearest to the tank's current stopped position, with zero regard for route direction
+# -- confirmed from source that route-progress announcements are pure narration and never actually
+# steered any pull, so a raid's real pull order could zigzag or backtrack across a dense recorded
+# route even while "reached RALLY/TRASH" kept appearing in chat as an incidental side effect. This
+# only re-ranks candidates already inside ScanRadius above (never widens what the tank is willing
+# to walk to) -- it just prefers whichever eligible candidate is closest to a point this many
+# yards ahead on the route, so pulls chain forward along the recorded path instead of wherever is
+# locally nearest. Requires RouteAwareness = 1 above. 0 disables the bias (falls back to the plain
+# nearest-to-tank scan used before this version).
+RaidLeader.AutonomousFlow.Traversal.RouteAnchorLookaheadDistance = 60
+
+# v0.4.38, direct user request ("calculate targets on the fly ... detecting multiple packs, example
+# if we have 2 mobs at 20 yards only direct attack, if its 2 mobs at 20 yards and another 2 at 35 it
+# will pull the 2 mobs from 20 yard back"). When enabled, target selection clusters every hostile in
+# range into packs and pulls from the nearest-scoring pack instead of always converging on the single
+# nearest individual. Off restores the exact pre-v0.4.38 single-nearest scan.
+RaidLeader.AutonomousFlow.Traversal.PackAwareEnabled = 1
+
+# How close (yards) two hostiles must be to each other to be considered the same pack.
+RaidLeader.AutonomousFlow.Traversal.PackClusterRadius = 12
+
+# v0.4.40, direct user observation while live-testing v0.4.38's pack-aware targeting: pack scoring
+# by pure distance to one fixed lookahead point can reach past a genuinely earlier, un-cleared pack
+# in favor of one that merely sits close to that point. When enabled, packs are instead preferred by
+# how far ALONG the actual route (from the tank's current progress) they project to, among packs
+# that sit within RouteClearDistance of the path at all. Falls back to the old anchor-distance
+# scoring when nothing projects close enough to the path -- never a new source of stalls.
+RaidLeader.AutonomousFlow.Traversal.RouteOrderAwareEnabled = 1
+
+# Yards. How far off the recorded path line a pack may sit and still be treated as "blocking the
+# route" for ordering purposes -- the user's own "allowed clear distance."
+RaidLeader.AutonomousFlow.Traversal.RouteClearDistance = 30
+
+# v0.3.6: on a no-target stall, actually move the Main Tank (a bot -- never the human leader)
+# toward the next authored route waypoint using MotionMaster::MovePoint -- real navmesh/ground-
+# aware pathing, not the raw NearTeleportTo removed above. This is what makes the Main Tank walk
+# the recorded route instead of just being told about it. Requires RouteAwareness = 1 above (needs
+# the route data). Set to 0 to keep route awareness read-only (advisory text only, no movement).
+RaidLeader.AutonomousFlow.Traversal.RouteNudgeEnabled = 1
+
+# v0.3.7 LIVE-TEST FIX (2026-08-29) introduced this as a cap on how far (in yards) a route-node
+# nudge target may sit from the LEADER's current live position, to stop the Main Tank pulling
+# trash alone far from the raid. v0.4 PHASE 1 (2026-08-30, WOWRAIDLEADERDESIGN.md section 9a)
+# STOPPED APPLYING this value in NudgeMainTankTowardRouteNode: live-tested 2026-08-30, nothing in
+# this module ever advances the leader-position reference point once combat quiets down
+# (AdvanceLeaderToMainTank has been a no-op since v0.3.3), so on any route leg longer than this
+# distance the tank got nudged to the exact same clamped point forever and could never progress --
+# a permanent deadlock, not a recoverable retry. Pull acceptance never depended on this value.
+# This key is still read into config (kept in case a future need arises) but has no effect on
+# travel today -- the raid-follows-Main-Tank trail mechanism (section 9a Phase 2) is what now owns
+# keeping the rest of the raid with the tank, not a travel-distance cap. Left at its old default.
+RaidLeader.AutonomousFlow.Traversal.RouteNudgeMaxLeaderDistance = 30
+
+# v0.3.7 (user request): right after the Main Tank's trash pull is accepted, drag it this many
+# yards back toward the leader's current position -- a single one-shot move, not continuous -- so
+# the fight starts a bit closer to the rest of the raid instead of wherever the pull happened to be
+# found. Only applies to trash pulls, never catalog boss pulls. 0 disables it.
+RaidLeader.AutonomousFlow.Traversal.PullDragBackDistance = 12
+
+# v0.3.9 LIVE-TEST FIX (2026-08-29): the traversal loop used to scan for a fresh target every
+# retry even while a previous pull was still unresolved -- live testing found this let it pull a
+# totally separate MC pack while the Main Tank was stuck on the first one and had never actually
+# reached combat, with multiple packs going active at once and no tank holding any of them (the
+# raid nearly wiped). Traversal now locks onto one target at a time; if that lock hasn't turned
+# into real combat within this many ms, it's dropped and traversal pauses (telling the leader)
+# instead of retrying forever or scanning for something new. 0 disables the timeout.
+RaidLeader.AutonomousFlow.Traversal.PullStuckTimeoutMs = 12000
+
+# v0.4.32 (live-test finding: "allow main tank to select new target relative to distance, its
+# locking out on one target all time"): the lock above never used to reconsider its choice at all
+# until the full PullStuckTimeoutMs elapsed, even while the tank hadn't started moving/pulling yet.
+# When Enabled, while locked and still pre-combat, the lock is periodically (IntervalMs, after an
+# initial GraceMs on a fresh lock) re-scanned and switched ONLY if a different target is at least
+# DistanceMargin yards closer than the currently locked one -- a real distance margin and a
+# deliberately slow cadence, specifically so this can't reintroduce the v0.3.12 bouncing bug (that
+# bug was re-issuing the pull command on the SAME target every retry; this only ever changes WHICH
+# target is locked). Never applies while the locked target is a recognized catalog boss (a boss
+# that patrols, e.g. Lucifron, must not be abandoned for closer trash just because it wandered).
+RaidLeader.AutonomousFlow.Traversal.TargetReevaluateEnabled = 1
+RaidLeader.AutonomousFlow.Traversal.TargetReevaluateIntervalMs = 2500
+RaidLeader.AutonomousFlow.Traversal.TargetReevaluateDistanceMargin = 8
+RaidLeader.AutonomousFlow.Traversal.TargetReevaluateGraceMs = 2000
+
+# v0.3.10 LIVE-TEST FIX (2026-08-29): confirmed from real mod-playerbots source
+# (FollowMasterStrategy.cpp / FollowActions.cpp) that "follow" is a standing NonCombatStrategy
+# re-evaluated every AI tick against the leader's distance, not a one-time whisper -- that's the
+# actual mechanism that used to fight the v0.3.7 leader-distance tether above (now removed, see
+# RouteNudgeMaxLeaderDistance's comment) on every retry (a manual '.w <tank> co +move from group'
+# whisper did NOT fix it either -- that syntax only reaches BOT_STATE_COMBAT strategies). When
+# true, a route nudge suppresses the Main Tank's "follow" strategy directly via
+# PlayerbotAI::ChangeStrategy("-follow", BOT_STATE_NON_COMBAT) -- the same public API this module
+# already calls for pulls, not a whisper -- and restores it ("+follow") the moment real combat
+# starts, traversal pauses/stops, or the session ends. Still needed after the v0.4 clamp removal:
+# without it, Playerbots' own follow-the-human pull still fights every nudge the same way. Set to
+# 0 to let that fight happen (not recommended).
+RaidLeader.AutonomousFlow.Traversal.SuppressFollowOnNudge = 1
+
+# v0.4 PHASE 2 (2026-08-30, WOWRAIDLEADERDESIGN.md section 9a): every this-many yards of real Main
+# Tank displacement during traversal, its current position is recorded as a breadcrumb -- the
+# recording half of the raid-follows-Main-Tank trail mechanism the follower-glide settings below
+# consume. Smaller = smoother follower glide, larger = less memory/iteration per tick.
+RaidLeader.AutonomousFlow.Traversal.TrailSpacing = 4
+
+# Hard cap on how many breadcrumbs the trail above holds. Oldest point is dropped first once full
+# (a simple ring, not aged out by time). At the default 4yd spacing this is 1600 yards of trail --
+# comfortably more than one MC crawl leg.
+RaidLeader.AutonomousFlow.Traversal.TrailMaxPoints = 400
+
+# v0.4 PHASE 2 PART 2 (2026-08-30, WOWRAIDLEADERDESIGN.md section 9a, user go-ahead): when true,
+# every managed-bot raid member other than the Main Tank glides along the trail above instead of
+# relying on Playerbots' own follow-the-human behavior, while traversal is active and out of combat.
+# Real players are never moved this way. Set to 0 to fall back to option A from section 9a (raid
+# just follows the human as normal) without reverting the Phase 1 leader-distance clamp removal.
+RaidLeader.AutonomousFlow.Traversal.FollowerGlideEnabled = 1
+
+# How far behind the Main Tank's current position (measured along the trail, not a straight line)
+# each follower's glide target sits. Every follower gets the SAME point on this first pass -- normal
+# Playerbots group cohesion is relied on to spread them out once they cluster near it, rather than
+# staggering a separate lag distance per bot.
+RaidLeader.AutonomousFlow.Traversal.FollowerGlideLagDistance = 15
+
+# A follower within this many yards of its current glide target is left alone (no move issued,
+# follow restored) instead of chased to an exact point.
+RaidLeader.AutonomousFlow.Traversal.FollowerGlideArrivalRadius = 6
+
+# v0.4.18: soft cohesion leash for large raids. If fewer than RequiredPct of LIVING managed bots
+# are within Radius yards of the active Main Tank, Raid Leader pauses new MT traversal movement and
+# lets follower-glide catch the raid up. Dead bots are ignored; 100% is intentionally not required.
+RaidLeader.AutonomousFlow.Traversal.CohesionEnabled = 1
+RaidLeader.AutonomousFlow.Traversal.CohesionRadius = 45
+RaidLeader.AutonomousFlow.Traversal.CohesionRequiredPct = 85
+
+# v0.4.25 (user request: "if main tank is away from main group, force a pull back from the main
+# tank"): the cohesion hold above previously only ever idled indefinitely waiting for followers to
+# glide back in, with no recovery if follower-glide itself got stuck (blocked path, a follower
+# still finishing combat elsewhere). Once the hold has lasted this long with no improvement, the
+# Main Tank is actively walked (MotionMaster::MovePoint, never a teleport) to the centroid of the
+# raid's other living managed members instead of continuing to idle. Set Enabled = 0 to go back to
+# the plain passive hold (v0.4.18 behavior).
+RaidLeader.AutonomousFlow.Traversal.CohesionForceRecallEnabled = 1
+RaidLeader.AutonomousFlow.Traversal.CohesionForceRecallMs = 15000
+
+# v0.4.37 (live-test finding the same day as v0.4.36: cohesion holds kept re-triggering for many
+# consecutive cycles without resolving on their own -- user request: "bots all spread too, we need
+# a regroup option i suppose"). Every cohesion hold tick, actively call straggling managed members
+# straight to the Main Tank's CURRENT position (not a trail point) instead of relying only on
+# follower-glide's steady-state trail-lag pull-in, which can go stale mid-stall. Runs independently
+# of, and well before, the force-recall above (which instead walks the tank to the raid). Also
+# exposed directly as the '.raidleader regroup' command for an immediate manual call-in.
+RaidLeader.AutonomousFlow.Traversal.CohesionActiveRegroupEnabled = 1
+
+# v0.4.19: RISK route-node controlled approach. In a RISK leg the MT will not commit to trash
+# farther than RiskPullMaxDistance; it advances only RiskAdvanceStepDistance along the authored
+# route, rescans, and pulls once the pack is close. Prevents long 60-70yd room-crossing pulls.
+RaidLeader.AutonomousFlow.Traversal.RiskEnabled = 1
+RaidLeader.AutonomousFlow.Traversal.RiskPullMaxDistance = 30
+RaidLeader.AutonomousFlow.Traversal.RiskAdvanceStepDistance = 8
+
+# v0.5 physical-leader continuity. The active Main Tank is checked every traversal tick. If it dies
+# or leaves the instance, its Main Tank flag is cleared and a living same-instance tank immediately
+# inherits travel leadership. The corpse never blocks travel or automatically retakes leadership.
+RaidLeader.AutonomousFlow.Traversal.MainTankDownGate = 1
+
+# Legacy v0.4 compatibility settings. The simplified v0.5 controller never waits for a dead tank,
+# so these have no effect while RaidLeader.V05.SimplifiedController is enabled.
+RaidLeader.AutonomousFlow.Traversal.MainTankDownStay = 1
+RaidLeader.AutonomousFlow.Traversal.MainTankDownResumeDelayMs = 5000
+RaidLeader.AutonomousFlow.Traversal.MainTankDownTimeoutMs = 300000
+
+# -----------------------------------------------------------------------------
+# v0.4.29 / v0.4.32 / v0.4.34 Aggro Redirect
+# -----------------------------------------------------------------------------
+# While in combat, scans the managed raid for a hostile creature actually hitting someone the Main
+# Tank isn't currently fighting, and redirects the tank onto it (same public "attack my target"
+# command this module already uses for the pull-timeout fallback). Fixes "main tank gains aggro but
+# still wants the mob it has selected" / "the group pulled aggro and main tank cannot recognise".
+RaidLeader.AutonomousFlow.Traversal.AggroRedirectEnabled = 1
+# Minimum time between redirect commands, so "attack my target" isn't spammed every tick. v0.4.34
+# EmergencyHealthPct below can bypass this specific wait for a genuinely urgent case.
+RaidLeader.AutonomousFlow.Traversal.AggroRedirectIntervalMs = 3000
+# v0.4.32: a redirect candidate must be within this many yards of the Main Tank. Without this gate,
+# incidental aggro anywhere on the whole map/instance was treated as equally urgent as something
+# happening right next to the tank, sending it walking the full distance ("main tank just wondered
+# off").
+RaidLeader.AutonomousFlow.Traversal.AggroRedirectMaxDistance = 40
+# v0.4.34: candidates are now scored (tank hit > a healer hit > anyone else, tied by lowest health%)
+# and the single best one raid-wide is redirected, rather than whichever member was checked first.
+# If any candidate's victim is at or below this health%, the IntervalMs throttle above is bypassed
+# for that tick so a healer or near-dead member isn't left waiting out the normal cadence.
+RaidLeader.AutonomousFlow.Traversal.AggroRedirectEmergencyHealthPct = 25
+# v0.4.42 (live-diagnosed, "pulls mob, runs back with it"): the distance gate above only checks HOW
+# FAR a redirect candidate is, never which DIRECTION -- a second pack member aggroing a raid member
+# positioned behind the tank's own route progress got redirected onto like any other candidate, and
+# "attack my target" sent the tank's own native melee-approach AI walking backward to reach it.
+# Confirmed from real [RaidLeaderTrail] position data on a stopped pull: the tank walked back through
+# three trail points it had already passed. This gate stops a non-critical (above emergency health),
+# non-self-defense (not tier 0 / not the tank himself) candidate from pulling the tank backward more
+# than AggroRedirectBehindToleranceDistance yards against its own recent direction of travel. Tier 0
+# and any emergency-health candidate are never affected -- both are always worth redirecting for.
+RaidLeader.AutonomousFlow.Traversal.AggroRedirectBehindGateEnabled = 1
+# How many yards behind the tank's own recent direction of travel a non-critical candidate can sit
+# before this gate skips it instead of redirecting the tank onto it.
+RaidLeader.AutonomousFlow.Traversal.AggroRedirectBehindToleranceDistance = 8
+
+# v0.4.26: autonomous casualty reintegration. Grouped Playerbots can remain ghosts at a graveyard
+# indefinitely because their normal random-bot revive path is not active while grouped. Raid Leader
+# gives natural/release handling a bounded grace period, then (OUT OF COMBAT ONLY) revives the bot
+# and returns it to a safe point behind the active Main Tank on the recorded traversal trail.
+RaidLeader.AutonomousFlow.CasualtyReintegrationEnabled = 1
+RaidLeader.AutonomousFlow.CasualtyReintegrationTimeoutMs = 30000
+RaidLeader.AutonomousFlow.CasualtyReintegrationTrailLagDistance = 30
+
+# -----------------------------------------------------------------------------
+# v0.4.27 Adaptive Auto Pull
+# -----------------------------------------------------------------------------
+# AUTO chooses Direct / PullBack / Safe from distance, LOS, nearby hostile presence,
+# and Risk route metadata. Disable to retain the legacy uniform pull behavior.
+RaidLeader.AutonomousFlow.Traversal.AutoPull.Enabled = 1
+# Close, clear, uncrowded targets at/below this range use Direct.
+RaidLeader.AutonomousFlow.Traversal.AutoPull.DirectMaxDistance = 25
+# A second attackable hostile within this radius of the selected target biases Safe.
+RaidLeader.AutonomousFlow.Traversal.AutoPull.NearbyHostileRadius = 18
+# Targets at/above this distance bias Safe.
+RaidLeader.AutonomousFlow.Traversal.AutoPull.SafeDistance = 45
+# Retreat distances are measured backward along the MT's recorded traversal trail.
+RaidLeader.AutonomousFlow.Traversal.AutoPull.PullBackRetreatDistance = 10
+RaidLeader.AutonomousFlow.Traversal.AutoPull.SafeRetreatDistance = 18
+# Safe pulls with blocked LOS / excessive distance approach only this far per decision.
+RaidLeader.AutonomousFlow.Traversal.AutoPull.SafeAdvanceStepDistance = 8
+
+# v0.4.33 (user direction: "build our auto safety tests around the imps, itll be good footing"):
+# a real headcount of hostiles near the pull target (CountNearbyHostiles), not just the plain
+# crowded yes/no above. A pull is flagged a "large pack" once the count reaches LargePackSize (a
+# genuinely linked pack, like the Flame Imp room, not just a two-mob pull). When ReadinessGate is
+# on, a large pack additionally requires the raid closer to full health/mana (MinHealthPct/ManaPct
+# below) than the general RecoveryMinHealthPct/ManaPct floor above, before Raid Leader commits to
+# the pull -- only holds that one pull decision, never applies to catalog boss pulls.
+RaidLeader.AutonomousFlow.Traversal.AutoPull.LargePackSize = 3
+RaidLeader.AutonomousFlow.Traversal.AutoPull.LargePackReadinessGate = 1
+RaidLeader.AutonomousFlow.Traversal.AutoPull.LargePackMinHealthPct = 90
+RaidLeader.AutonomousFlow.Traversal.AutoPull.LargePackMinManaPct = 60
+
+# v0.4.35 (user idea: "main tank to be in front of raid with the mob so group should be behind
+# main tank"): immediately before committing an autonomous pull, checks whether any managed raid
+# member is genuinely closer to the target than the Main Tank (by more than Tolerance yards below).
+# If so, holds the pull (does not force-move anyone) and lets the already-running follower-glide
+# system naturally bring the raid back behind the tank first, then re-checks.
+RaidLeader.AutonomousFlow.Traversal.AutoPull.FrontGuardEnabled = 1
+RaidLeader.AutonomousFlow.Traversal.AutoPull.FrontGuardTolerance = 5
+
+# v0.4.36 (real Server.log diagnosis this session: a stall where the v0.4.18/v0.4.25 Cohesion
+# Leash and the v0.4.19 Safe-policy cautious-approach perpetually re-triggered each other, never
+# actually closing the distance to the pull target -- user direction: "dont limit the flow with
+# wait for pull though put a hard cap of 15 seconds or so in certain areas only"). The old v0.4.22
+# progress-stall watchdog's hardcoded 15s threshold is now ProgressStalledThresholdMs below; once
+# it trips, a one-shot flag lets EITHER the Cohesion hold or the Safe cautious-approach hold (never
+# both, never anything else) break out for a single tick and fall through toward committing the
+# pull, instead of holding/nudging-and-retrying forever.
+RaidLeader.AutonomousFlow.Traversal.StallForceThroughEnabled = 1
+RaidLeader.AutonomousFlow.Traversal.ProgressStalledThresholdMs = 15000
+
+# v0.4.36 part 2 (user proposal, refined across two messages -- "wonder if we can detect moving
+# mob cords, than its all auto no manual correction needed" then "yea need tolerance though core
+# hound move a little, but lava surgers for example charge around so if cord change by big amount
+# wait for pull 10 seconds ? what you think"): a separate gate on the pull TARGET's own movement, a
+# sliding window comparing its position at this check to its position at the PREVIOUS check (not a
+# fixed origin), so ordinary slow drift (a wandering Core Hound) never trips it -- only a genuinely
+# large jump between checks (a charging Lava Surger). ToleranceDistance below is this module's own
+# reasoned default, not user-specified; MaxHoldMs is the user's own explicit "10 seconds." Holds up
+# to the cap, then force-commits the pull regardless so this can never become an indefinite wait.
+RaidLeader.AutonomousFlow.Traversal.AutoPull.VolatilityGuardEnabled = 1
+RaidLeader.AutonomousFlow.Traversal.AutoPull.VolatilityToleranceDistance = 15
+RaidLeader.AutonomousFlow.Traversal.AutoPull.VolatilityMaxHoldMs = 10000

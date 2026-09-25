@@ -1,0 +1,21 @@
+Cyclops Raid Leader v0.4.19 test
+
+Purpose
+- Restore RaidLeaderRouteNodeType::Risk.
+- Make RISK functional: cautious stepped approach + short pull envelope.
+- Preserve v0.4.18 cohesion and v0.4.17 casualty continuity.
+
+MC live-test target
+- Route node 62 is now RISK: "Flame Imp room - controlled approach".
+- Previous live failure accepted a Flame Imp pull at ~65.2 yd and the MT ran through the room.
+- Default RISK max pull distance: 30 yd.
+- If nearest trash is farther away, MT advances only 8 yd toward the recorded node, then rescans.
+- Existing cohesion gate runs first, so a split raid should not let the MT keep advancing.
+
+Expected logs
+[RaidLeaderRisk] state=controlled-approach ... targetDistance=... maxPull=30.0 step=8.0 ...
+[RaidLeaderRisk] state=controlled-pull ... distance<=30.0 maxPull=30.0
+
+Important
+- This is controlled MT approach, not yet a dedicated ranged-puller/LOS pull implementation.
+- The four Claude pathfinding/route-anchor source files reported missing from v0.4.18 were NOT reconstructed here because their actual source was not present in this baseline. Re-add the originals rather than guessing their contents.

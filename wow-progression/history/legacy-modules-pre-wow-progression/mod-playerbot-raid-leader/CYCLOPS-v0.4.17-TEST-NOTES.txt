@@ -1,0 +1,28 @@
+Cyclops v0.4.17 test — Autonomous Casualty Recovery
+
+Live trigger from v0.4.16:
+- Lucifron died successfully.
+- replacement Main Tank was selected and traversal continued.
+- recovery later hard-paused after 120206ms because several bots were still dead, including a mage left in lava.
+
+Changes:
+1. Boss-flow Recovery no longer requires dead managed bots to become alive before the stable window can pass.
+2. Dead managed bots are counted as casualties and excluded from the survivor readiness gate.
+3. When enabled, each dead bot receives Playerbots' own `release` command once per recovery window. No forced resurrect or teleport is added.
+4. If RecoveryTimeoutMs expires and surviving bots are no longer in combat, Raid Leader can continue with survivors instead of PAUSED/manual recovery.
+5. New logs:
+   [RaidLeaderRecovery] action=release ...
+   [RaidLeaderRecovery] state=survivor-ready ...
+   [RaidLeaderRecovery] state=degraded-continue ...
+6. New config keys (defaults ON):
+   RaidLeader.AutonomousFlow.RecoveryReleaseDeadBots = 1
+   RaidLeader.AutonomousFlow.RecoveryContinueWithSurvivors = 1
+
+Expected AFK behavior:
+boss dies -> dead bots release -> surviving raid stabilizes -> NEXT ENCOUNTER -> traversal resumes.
+A dead/unreachable corpse should reduce raid strength, not permanently stop the run.
+
+Important:
+- This is phase 1 casualty recovery. It does not script a healer resurrection spell or teleport corpses.
+- Playerbots remains responsible for ghost/corpse behavior and accepting normal resurrection requests.
+- Full AzerothCore compile still needs the user's Docker rebuild test.

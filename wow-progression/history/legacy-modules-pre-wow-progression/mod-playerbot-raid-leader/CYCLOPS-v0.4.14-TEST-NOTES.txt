@@ -1,0 +1,19 @@
+Cyclops Raid Leader v0.4.14 test patch
+
+Live finding fixed:
+- Magmadar readiness reached 39/39 and normal pull was accepted.
+- Puller physically approached but combat never started.
+- Old flow paused after PullTimeoutMs with no recovery.
+
+Change:
+- Keep the normal "pull my target" as the first attempt.
+- If it times out, DO NOT spam/reissue pull (previous trash tests showed re-pull can re-anchor/bounce).
+- Escalate exactly once to Playerbots' explicit "attack my target" action using the already-selected boss.
+- Give that fallback another full PullTimeoutMs window.
+- Added [RaidLeaderPull] timeout/attack-fallback logs including distance and combat state.
+- Only pause if both the normal pull and explicit attack fallback fail.
+
+Expected live sequence:
+READY 39/39 -> pull-issued -> (if needed) attack-fallback -> combat-started.
+
+Retains v0.4.11 movement ownership, v0.4.12 instance boss reconciliation, and v0.4.13 MT-centered rally readiness.

@@ -1,0 +1,42 @@
+Cyclops Raid Leader v0.4.20 test
+================================
+
+Live issue addressed
+--------------------
+After Magmadar died, traversal stayed in no-target for 37+ scans while follower-glide repeatedly
+used the same local trail target. v0.4.15 could reissue MovePoint, but there was no final escape
+when one dense recorded breadcrumb remained unreachable / non-progressing.
+
+Changes
+-------
+1. Strong route-node escape watchdog
+   - Tracks the active route node and best observed MT distance.
+   - After 20 consecutive no-target scans with no meaningful improvement, one ordinary dense
+     breadcrumb (Move/Trash/Rally/Regroup/Wait) may be skipped to its authored nextIndex.
+   - Boss/Risk/Interact/Checkpoint/Complete nodes are NEVER auto-skipped.
+   - Clears stale nudge bookkeeping and resumes from the next route node.
+   - New log: state=skip-stalled-node.
+
+2. Boss movement ownership guard
+   - TickAutonomousTraversal now hard-refuses strategic movement whenever an encounter profile is
+     active, even though the outer update loop already normally prevents that call.
+   - This protects Playerbots boss positioning / fire avoidance / tactical movement from future
+     traversal call-site regressions.
+   - Optional debug log: [RaidLeaderMovement] state=suppressed-during-encounter.
+
+3. Preserved unchanged
+   - v0.4.19 Risk controlled approach.
+   - v0.4.18 cohesion leash.
+   - casualty continuity / release-and-continue behavior.
+
+Expected post-Mag test
+----------------------
+If a breadcrumb stalls, expect roughly:
+  [RaidLeaderTraverse] state=no-target ... streak=20
+  [RaidLeaderRouteProgress] ... state=skip-stalled-node ... next=...
+then traversal should continue rather than idle forever.
+
+Boss combat ownership
+---------------------
+Raid Leader still detects/starts/ends encounters, but once encounter-active, Playerbots owns
+individual combat movement. Raid Leader route nudges/follower glide must not drive boss positioning.

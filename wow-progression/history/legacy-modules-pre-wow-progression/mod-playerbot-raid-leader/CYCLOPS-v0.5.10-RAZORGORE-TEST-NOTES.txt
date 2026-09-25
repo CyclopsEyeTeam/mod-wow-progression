@@ -1,0 +1,74 @@
+Playerbot Raid Leader v0.5.10 - Razorgore live acceptance path
+================================================================
+
+Status before test
+------------------
+Source/policy regression covered. Build and live encounter are not yet verified. Do not call the
+BWL flow green until the log proves a real orb attempt, confirmed control, and encounter start.
+
+Reproduction
+------------
+1. Rebuild/reinstall this source tree and restart worldserver.
+2. Form the Guild Progression 40-player BWL raid and enter map 469.
+3. Confirm `.raidleader version` reports v0.5.10.
+4. Start the BWL flow with `.raidleader go` and let the Main Tank reach sub-goal Razorgore.
+5. Do not click the Orb of Domination manually during the primary acceptance run.
+
+Required evidence in Server.log
+-------------------------------
+The log must contain this ordered lifecycle (controller names/GUIDs and distances will vary):
+
+  encounter=razorgore state=orb-detected ... stage=route-gate
+  encounter=razorgore state=mandatory-gate-owned ... action=begin-encounter
+  encounter=razorgore state=controller-selected ...
+  encounter=razorgore state=movement-to-orb ...       (only when initially out of range)
+  encounter=razorgore state=interaction-attempt ... attempt=1/8
+  encounter=razorgore state=interaction-success ... charmerConfirmed=true
+  encounter=razorgore state=encounter-started ... combat=true
+
+The controlled Razorgore must then move to eggs and produce `state=egg-cast` entries. Completion
+must come only from the instance encounter state after the egg phase and boss fight, never from a
+missing target/objective or a route watchdog skip.
+
+Failure-path check
+------------------
+For a separate diagnostic run, make orb use fail or temporarily set
+`RaidLeader.AutonomousFlow.ScriptedInteractionMaxAttempts = 2`. Confirm each failed attempt logs
+`state=interaction-failure`, repositions the controller, and retries. At the cap the flow must enter
+PAUSED and log `state=progression-blocked`; the route cursor must remain at the Razorgore gate.
+
+Pass criteria
+-------------
+- A bot physically attempts the orb without human interaction.
+- `interaction-success` is backed by Razorgore's actual charmer GUID.
+- `encounter-started` is logged after combat becomes real.
+- Razorgore cannot be skipped when the orb is absent, unusable, or repeatedly fails.
+- After all eggs are destroyed, ordinary Phase 2 fighting remains with Playerbots.
+
+v0.5.11 follow-up acceptance
+----------------------------
+The v0.5.10 live run passed orb acquisition but exposed staging, repeated-egg, timeout, and wipe
+recovery gaps. On v0.5.11 also require:
+
+- `state=escort-approach` names Grethok the Controller (entry 12557), followed by
+  `state=escort-engage` for the same NPC before the first orb attempt.
+- The first controller never advances ahead of an unengaged Main Tank.
+- Consecutive successful `state=egg-cast` records use different egg GUIDs.
+- Continued successful egg casts prevent `scripted-activation-timeout`.
+- At 50% or more deaths, `state=wipe-detected` is followed by `state=wipe-reassembled`; progression
+  does not emit `state=survivor-ready` first.
+- The revived Guild Progression Main Tank is restored before Razorgore is retried.
+
+Vaelastrasz acceptance (BWL boss 2)
+----------------------------------
+Continue from Razorgore to Vaelastrasz without manually selecting or speaking to the dragon.
+Require these records in order:
+
+- `encounter=vaelastrasz state=mandatory-gate-owned`
+- `state=movement-to-dialogue` when the Main Tank begins outside gossip range
+- `state=interaction-attempt` with a bounded attempt count
+- `state=interaction-success` with `gossipRemoved=true`
+- after the core-scripted introduction, `state=encounter-started` with `combat=true`
+
+The route must remain at Vaelastrasz if the dragon cannot be found or gossip is never accepted.
+Do not call the boss-2 flow green merely because the Main Tank reached the route gate.

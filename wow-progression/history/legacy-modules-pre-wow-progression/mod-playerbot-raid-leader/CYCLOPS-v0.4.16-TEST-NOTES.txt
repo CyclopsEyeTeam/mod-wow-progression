@@ -1,0 +1,24 @@
+Raid Leader v0.4.16 Cyclops Test
+=================================
+
+Live finding after v0.4.15:
+- Magmadar -> empty corridor traversal now works.
+- Raid reached Gehennas correctly (encounterIndex=2 / expectedIndex=2).
+- Gehennas was acquired at ~63.6 yards.
+- Default traversal scanner can acquire bosses out to 70 yards, but READY required the MT to be within 60 yards.
+- Entering READY stops traversal movement, so a boss acquired in the 60-70 yard band could deadlock forever: close enough to acquire, too far to become ready, with no movement allowed to close the gap.
+
+Fix:
+- Main Tank boss READY range is now max(Flow.ReadyMaxDistance, Traversal.ScanRadius).
+- Followers still rally around the Main Tank using Flow.ReadyMaxDistance.
+- The actual Playerbots pull owns the final approach to the boss.
+- Misleading log label state=main-tank-down-stay renamed to state=raid-hold; the same +stay behavior is unchanged.
+
+Expected Gehennas flow:
+  boss-acquired distance~63
+  -> READY can complete
+  -> pull-issued
+  -> tank approaches/engages
+  -> combat
+
+No route coordinates changed. No native follow restoration added.

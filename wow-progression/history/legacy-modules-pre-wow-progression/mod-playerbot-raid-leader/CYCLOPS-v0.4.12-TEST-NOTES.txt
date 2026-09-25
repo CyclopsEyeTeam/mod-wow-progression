@@ -1,0 +1,23 @@
+Cyclops Raid Leader v0.4.12 test patch — instance-state reconciliation
+
+Problem reproduced live:
+- Lucifron was already dead in the current Molten Core instance.
+- Raid Leader acquired Magmadar correctly, but expectedEncounterIndex was still 0 / Lucifron.
+- Flow paused as unexpected-encounter even though the instance itself knew Lucifron was DONE.
+
+Fix:
+- RaidLeaderEncounterStep now optionally carries the AzerothCore InstanceScript boss-state id.
+- Molten Core catalog maps every boss to the real MCData id (Lucifron=0, Magmadar=1, Gehennas=2, Garr=3, Shazzrah=4, Geddon=5, Sulfuron=6, Golemagg=7, Majordomo=8, Ragnaros=9).
+- .raidleader go reconciles expectedEncounterIndex against InstanceScript::GetBossState(...).
+- unexpected-encounter fast-forward also accepts prior encounters confirmed DONE by the instance script, not merely kills remembered in Raid Leader RAM.
+- Confirmed instance DONE states are cached back into defeatedEncounterKeys for the current instance.
+- Genuine out-of-order encounters still pause if any skipped boss is not confirmed DONE.
+
+Expected live log when resuming at Magmadar after Lucifron is already dead:
+[RaidLeaderFlow] reconcile-instance-done boss=Lucifron ... index=0
+... expectedIndex=1
+... Magmadar proceeds instead of unexpected-encounter pause.
+
+This package also retains the v0.4.11 Cyclops movement-ownership patch (no native +follow restore during autonomous follower glide).
+
+Build-unconfirmed here: rebuild worldserver, then Start server so Cyclops launcher syncs config and starts the rebuilt binary.

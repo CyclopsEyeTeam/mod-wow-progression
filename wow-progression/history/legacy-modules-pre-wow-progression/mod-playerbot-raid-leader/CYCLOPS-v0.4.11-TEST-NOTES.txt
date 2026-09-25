@@ -1,0 +1,23 @@
+Cyclops Raid Leader v0.4.11 test patch — movement ownership
+
+Goal: eliminate native Playerbots return-to-human windows during autonomous traversal.
+
+Changes:
+1. Followers get -follow as soon as they participate in follower-glide, before arrival/stay checks.
+2. Followers no longer receive +follow merely because they arrive, enter combat, die, or drop out of one glide tick.
+3. RestoreCombatFollowerGlideFollow is intentionally a no-op. Combat AI does not require non-combat +follow.
+4. On Main Tank handoff, the old MT remains follow-suppressed and becomes a tracked follower instead of receiving +follow.
+5. Existing genuine session-release paths still restore native follow through RestoreAllFollowerGlideFollow / SetMainTankFollowSuppressed(false).
+
+Test target:
+- .raidleader on
+- .raidleader go
+- spectate
+- zero human movement/input
+- watch for ANY state=follow-restored before a genuine session stop/off.
+- watch whether raid still returns toward the human after combat or follower arrival.
+
+Useful log:
+docker logs -f ac-worldserver 2>&1 | grep --line-buffered -Ei '\[RaidLeader\]|\[RaidLeaderFlow\]|\[RaidLeaderTraverse\]|\[RaidLeaderEncounter\]|\[RaidLeaderRecovery\]'
+
+If a return-to-player still occurs, capture ~20 lines before and after it. At that point +follow from this traversal layer should no longer be the normal cause, which sharply narrows the next investigation.
